@@ -1,0 +1,466 @@
+@page "/search"
+@using SafeVault.Models
+@using SafeVault.Database
+@inject ISecureDatabaseService DatabaseService
+
+<PageTitle>Secure User Search</PageTitle>
+
+<div class="container">
+    <h3>
+        <span class="bi bi-search"></span>
+        Secure User Search
+    </h3>
+    <p class="text-muted">
+        Demonstrate secure search functionality using parameterized queries and input validation.
+    </p>
+
+    <div class="row">
+        <div class="col-md-8">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="mb-0">
+                        <span class="bi bi-funnel"></span>
+                        Search Parameters
+                    </h5>
+                </div>
+                <div class="card-body">
+                    @if (!string.IsNullOrEmpty(errorMessage))
+                    {
+                        <div class="alert alert-danger" role="alert">
+                            <span class="bi bi-exclamation-triangle"></span>
+                            @errorMessage
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrEmpty(warningMessage))
+                    {
+                        <div class="alert alert-warning" role="alert">
+                            <span class="bi bi-exclamation-triangle"></span>
+                            @warningMessage
+                        </div>
+                    }
+
+                    <div class="form-group mb-3">
+                        <label for="searchTerm" class="form-label">Search Term:</label>
+                        <InputText id="searchTerm" class="form-control" @bind-Value="searchTerm" 
+                                   @oninput="@((ChangeEventArgs e) => ValidateSearchTermRealTime(e.Value?.ToString() ?? ""))"
+                                   placeholder="Enter username, email, or general search term" />
+                        @if (!string.IsNullOrEmpty(searchTermWarning))
+                        {
+                            <div class="text-warning small">
+                                <span class="bi bi-exclamation-triangle"></span>
+                                @searchTermWarning
+                            </div>
+                        }
+                        @if (!string.IsNullOrEmpty(sanitizedPreview))
+                        {
+                            <div class="text-info small mt-1">
+                                <span class="bi bi-info-circle"></span>
+                                Sanitized: "@sanitizedPreview"
+                            </div>
+                        }
+                    </div>
+
+                    <div class="form-group mb-3">
+                        <label for="searchType" class="form-label">Search Type:</label>
+                        <InputSelect id="searchType" class="form-select" @bind-Value="searchType">
+                            <option value="all">All Fields (Username & Email)</option>
+                            <option value="username">Username Only</option>
+                            <option value="email">Email Only</option>
+                        </InputSelect>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="form-group mb-3">
+                                <label for="pageSize" class="form-label">Results Per Page:</label>
+                                <InputSelect id="pageSize" class="form-select" @bind-Value="pageSize">
+                                    <option value="5">5</option>
+                                    <option value="10">10</option>
+                                    <option value="25">25</option>
+                                    <option value="50">50</option>
+                                </InputSelect>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="form-group mb-3">
+                                <label for="pageNumber" class="form-label">Page Number:</label>
+                                <InputNumber id="pageNumber" class="form-control" @bind-Value="pageNumber" min="1" />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="d-grid gap-2">
+                        <button type="button" class="btn btn-primary" @onclick="PerformSearch" disabled="@isSearching">
+                            @if (isSearching)
+                            {
+                                <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                                <text> Searching...</text>
+                            }
+                            else
+                            {
+                                <span class="bi bi-search"></span>
+                                <text> Search Users</text>
+                            }
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="card">
+                <div class="card-header">
+                    <h6 class="mb-0">
+                        <span class="bi bi-shield-check"></span>
+                        Security Features
+                    </h6>
+                </div>
+                <div class="card-body">
+                    <ul class="list-unstyled">
+                        <li class="mb-2">
+                            <span class="bi bi-check-circle text-success"></span>
+                            Parameterized queries prevent SQL injection
+                        </li>
+                        <li class="mb-2">
+                            <span class="bi bi-check-circle text-success"></span>
+                            Input validation and sanitization
+                        </li>
+                        <li class="mb-2">
+                            <span class="bi bi-check-circle text-success"></span>
+                            Search term escaping for LIKE queries
+                        </li>
+                        <li class="mb-2">
+                            <span class="bi bi-check-circle text-success"></span>
+                            Audit logging of search activities
+                        </li>
+                        <li class="mb-2">
+                            <span class="bi bi-check-circle text-success"></span>
+                            Pagination to limit result sets
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            @if (searchStats != null)
+            {
+                <div class="card mt-3">
+                    <div class="card-header">
+                        <h6 class="mb-0">
+                            <span class="bi bi-graph-up"></span>
+                            Search Statistics
+                        </h6>
+                    </div>
+                    <div class="card-body">
+                        <p><strong>Search Term:</strong> "@searchStats.SearchTerm"</p>
+                        <p><strong>Search Type:</strong> @searchStats.SearchType</p>
+                        <p><strong>Results Found:</strong> @searchStats.ResultCount</p>
+                        <p><strong>Execution Time:</strong> @($"{searchStats.ExecutionTime:F2}") ms</p>
+                        <p><strong>Page:</strong> @searchStats.PageNumber of @((int)Math.Ceiling((double)searchStats.TotalCount / searchStats.PageSize))</p>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+    @if (searchResults != null && searchResults.Success)
+    {
+        <div class="card mt-4">
+            <div class="card-header">
+                <h5 class="mb-0">
+                    <span class="bi bi-table"></span>
+                    Search Results (@searchResults.TotalCount found)
+                </h5>
+            </div>
+            <div class="card-body">
+                @if (searchResults.Results.Any())
+                {
+                    <div class="table-responsive">
+                        <table class="table table-striped table-hover">
+                            <thead class="table-dark">
+                                <tr>
+                                    <th>#</th>
+                                    <th>Username</th>
+                                    <th>Email</th>
+                                    <th>Comments</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @{
+                                    int rowIndex = ((pageNumber - 1) * pageSize) + 1;
+                                }
+                                @foreach (var user in searchResults.Results)
+                                {
+                                    <tr>
+                                        <td>@(rowIndex++)</td>
+                                        <td>
+                                            <span class="bi bi-person"></span>
+                                            @user.Username
+                                        </td>
+                                        <td>
+                                            <span class="bi bi-envelope"></span>
+                                            @user.Email
+                                        </td>
+                                        <td>
+                                            @if (!string.IsNullOrEmpty(user.Comments))
+                                            {
+                                                @(user.Comments.Length > 50 ? user.Comments.Substring(0, 50) + "..." : user.Comments)
+                                            }
+                                            else
+                                            {
+                                                <em class="text-muted">No comments</em>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Pagination -->
+                    @if (searchStats != null && searchStats.TotalCount > pageSize)
+                    {
+                        var totalPages = (int)Math.Ceiling((double)searchStats.TotalCount / pageSize);
+                        <nav aria-label="Search results pagination">
+                            <ul class="pagination justify-content-center">
+                                <li class="page-item @(pageNumber <= 1 ? "disabled" : "")">
+                                    <button class="page-link" @onclick="() => ChangePage(pageNumber - 1)" disabled="@(pageNumber <= 1)">
+                                        <span class="bi bi-chevron-left"></span> Previous
+                                    </button>
+                                </li>
+
+                                @for (int i = Math.Max(1, pageNumber - 2); i <= Math.Min(totalPages, pageNumber + 2); i++)
+                                {
+                                    <li class="page-item @(i == pageNumber ? "active" : "")">
+                                        <button class="page-link" @onclick="() => ChangePage(i)">@i</button>
+                                    </li>
+                                }
+
+                                <li class="page-item @(pageNumber >= totalPages ? "disabled" : "")">
+                                    <button class="page-link" @onclick="() => ChangePage(pageNumber + 1)" disabled="@(pageNumber >= totalPages)">
+                                        Next <span class="bi bi-chevron-right"></span>
+                                    </button>
+                                </li>
+                            </ul>
+                        </nav>
+                    }
+                }
+                else
+                {
+                    <div class="alert alert-info text-center" role="alert">
+                        <span class="bi bi-info-circle"></span>
+                        No users found matching your search criteria.
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+    <!-- Example Malicious Inputs for Testing -->
+    <div class="card mt-4">
+        <div class="card-header">
+            <h6 class="mb-0">
+                <span class="bi bi-bug"></span>
+                Test Malicious Inputs (For Security Demonstration)
+            </h6>
+        </div>
+        <div class="card-body">
+            <p class="small text-muted mb-3">
+                Click these buttons to test how the system handles potentially malicious search inputs.
+                All inputs are safely handled using parameterized queries and validation.
+            </p>
+            <div class="row">
+                <div class="col-md-4">
+                    <h6>SQL Injection Attempts:</h6>
+                    <div class="d-grid gap-1">
+                        <button class="btn btn-outline-danger btn-sm" @onclick="@(() => TestMaliciousInput("'; DROP TABLE Users; --"))">
+                            DROP TABLE Attack
+                        </button>
+                        <button class="btn btn-outline-danger btn-sm" @onclick="@(() => TestMaliciousInput("admin' OR '1'='1"))">
+                            OR 1=1 Attack
+                        </button>
+                        <button class="btn btn-outline-danger btn-sm" @onclick="@(() => TestMaliciousInput("' UNION SELECT * FROM Users --"))">
+                            UNION SELECT Attack
+                        </button>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <h6>XSS Attempts:</h6>
+                    <div class="d-grid gap-1">
+                        <button class="btn btn-outline-warning btn-sm" @onclick="@(() => TestMaliciousInput("<script>alert('xss')</script>"))">
+                            Script Tag Injection
+                        </button>
+                        <button class="btn btn-outline-warning btn-sm" @onclick="@(() => TestMaliciousInput("javascript:alert('xss')"))">
+                            JavaScript Protocol
+                        </button>
+                        <button class="btn btn-outline-warning btn-sm" @onclick="@(() => TestMaliciousInput("<img src=x onerror=alert(1)>"))">
+                            Event Handler Injection
+                        </button>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <h6>Path Traversal:</h6>
+                    <div class="d-grid gap-1">
+                        <button class="btn btn-outline-info btn-sm" @onclick="@(() => TestMaliciousInput("../../../etc/passwd"))">
+                            Directory Traversal
+                        </button>
+                        <button class="btn btn-outline-info btn-sm" @onclick="@(() => TestMaliciousInput("%2e%2e%2f"))">
+                            URL Encoded Traversal
+                        </button>
+                        <button class="btn btn-outline-success btn-sm" @onclick="@(() => TestMaliciousInput("normal_user123"))">
+                            ✓ Valid Input
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private string searchTerm = string.Empty;
+    private string searchType = "all";
+    private int pageSize = 10;
+    private int pageNumber = 1;
+    private bool isSearching = false;
+    private string errorMessage = string.Empty;
+    private string warningMessage = string.Empty;
+    private string searchTermWarning = string.Empty;
+    private string sanitizedPreview = string.Empty;
+    
+    private SearchResult<User>? searchResults = null;
+    private SearchStatistics? searchStats = null;
+
+    private void ValidateSearchTermRealTime(string input)
+    {
+        searchTermWarning = string.Empty;
+        sanitizedPreview = string.Empty;
+
+        if (string.IsNullOrEmpty(input))
+            return;
+
+        var warnings = new List<string>();
+
+        // Check for potential SQL injection patterns
+        if (input.Contains("'") || input.Contains("\"") || input.Contains(";") || input.Contains("--"))
+            warnings.Add("Contains SQL injection patterns");
+
+        // Check for XSS patterns
+        if (input.Contains("<") || input.Contains(">") || input.Contains("javascript:"))
+            warnings.Add("Contains XSS patterns");
+
+        // Check for path traversal
+        if (input.Contains("../") || input.Contains("..\\"))
+            warnings.Add("Contains path traversal patterns");
+
+        // Check length
+        if (input.Length > 255)
+            warnings.Add("Search term too long");
+
+        if (warnings.Any())
+        {
+            searchTermWarning = string.Join(", ", warnings);
+        }
+
+        // Show sanitized preview
+        sanitizedPreview = SanitizeSearchTerm(input);
+    }
+
+    private string SanitizeSearchTerm(string input)
+    {
+        if (string.IsNullOrEmpty(input))
+            return string.Empty;
+
+        // Simulate the sanitization that will happen in the database service
+        return input.Replace("%", "[%]").Replace("_", "[_]").Replace("[", "[[]");
+    }
+
+    private async Task PerformSearch()
+    {
+        if (string.IsNullOrWhiteSpace(searchTerm))
+        {
+            errorMessage = "Please enter a search term.";
+            return;
+        }
+
+        isSearching = true;
+        errorMessage = string.Empty;
+        warningMessage = string.Empty;
+
+        try
+        {
+            var startTime = DateTime.UtcNow;
+
+            // Simulate current user ID (in real app, get from authentication context)
+            var currentUserId = 1;
+
+            searchResults = await DatabaseService.SearchUsersAsync(
+                searchTerm, 
+                searchType, 
+                currentUserId, 
+                pageSize, 
+                pageNumber);
+
+            var endTime = DateTime.UtcNow;
+            var executionTime = (endTime - startTime).TotalMilliseconds;
+
+            if (searchResults.Success)
+            {
+                searchStats = new SearchStatistics
+                {
+                    SearchTerm = searchTerm,
+                    SearchType = searchType,
+                    ResultCount = searchResults.Results.Count,
+                    TotalCount = searchResults.TotalCount,
+                    ExecutionTime = executionTime,
+                    PageNumber = pageNumber,
+                    PageSize = pageSize
+                };
+
+                if (searchResults.Results.Count == 0)
+                {
+                    warningMessage = "No users found matching your search criteria. Try a different search term or type.";
+                }
+            }
+            else
+            {
+                errorMessage = searchResults.ErrorMessage;
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "An error occurred during search. Please try again.";
+            Console.WriteLine($"Search error: {ex.Message}");
+        }
+        finally
+        {
+            isSearching = false;
+        }
+    }
+
+    private async Task ChangePage(int newPage)
+    {
+        if (newPage < 1) return;
+        
+        pageNumber = newPage;
+        await PerformSearch();
+    }
+
+    private void TestMaliciousInput(string maliciousInput)
+    {
+        searchTerm = maliciousInput;
+        ValidateSearchTermRealTime(maliciousInput);
+        StateHasChanged();
+    }
+
+    public class SearchStatistics
+    {
+        public string SearchTerm { get; set; } = string.Empty;
+        public string SearchType { get; set; } = string.Empty;
+        public int ResultCount { get; set; }
+        public int TotalCount { get; set; }
+        public double ExecutionTime { get; set; }
+        public int PageNumber { get; set; }
+        public int PageSize { get; set; }
+    }
+}

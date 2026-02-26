@@ -1,0 +1,205 @@
+@page "/form"
+@using SafeVault.Models
+@using SafeVault.Services
+@inject IInputValidationService ValidationService
+
+<PageTitle>Secure Form</PageTitle>
+
+<div class="container">
+    <h3>Secure User Registration Form</h3>
+    
+    @if (!string.IsNullOrEmpty(submitMessage))
+    {
+        <div class="alert @(isSuccess ? "alert-success" : "alert-danger")" role="alert">
+            @submitMessage
+        </div>
+    }
+
+    <EditForm Model="@userModel" OnValidSubmit="@HandleValidSubmit" OnInvalidSubmit="@HandleInvalidSubmit">
+        <DataAnnotationsValidator />
+        <ValidationSummary class="text-danger" />
+
+        <div class="form-group mb-3">
+            <label for="username" class="form-label">Username:</label>
+            <InputText id="username" class="form-control" @bind-Value="userModel.Username" 
+                       @oninput="@((ChangeEventArgs e) => ValidateRealTime(e.Value?.ToString() ?? "", "username"))" />
+            <ValidationMessage For="@(() => userModel.Username)" />
+            @if (realtimeValidationErrors.ContainsKey("username"))
+            {
+                <div class="text-warning small">@realtimeValidationErrors["username"]</div>
+            }
+        </div>
+
+        <div class="form-group mb-3">
+            <label for="email" class="form-label">Email:</label>
+            <InputText id="email" class="form-control" type="email" @bind-Value="userModel.Email"
+                       @oninput="@((ChangeEventArgs e) => ValidateRealTime(e.Value?.ToString() ?? "", "email"))" />
+            <ValidationMessage For="@(() => userModel.Email)" />
+            @if (realtimeValidationErrors.ContainsKey("email"))
+            {
+                <div class="text-warning small">@realtimeValidationErrors["email"]</div>
+            }
+        </div>
+
+        <div class="form-group mb-3">
+            <label for="comments" class="form-label">Comments (Optional):</label>
+            <InputTextArea id="comments" class="form-control" rows="4" @bind-Value="userModel.Comments"
+                           @oninput="@((ChangeEventArgs e) => ValidateRealTime(e.Value?.ToString() ?? "", "comments"))" />
+            <ValidationMessage For="@(() => userModel.Comments)" />
+            @if (realtimeValidationErrors.ContainsKey("comments"))
+            {
+                <div class="text-warning small">@realtimeValidationErrors["comments"]</div>
+            }
+            <div class="form-text">No HTML tags or scripts allowed. Comments are filtered for security.</div>
+        </div>
+
+        <div class="form-group">
+            <button type="submit" class="btn btn-primary" disabled="@isSubmitting">
+                @if (isSubmitting)
+                {
+                    <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                    <text> Processing...</text>
+                }
+                else
+                {
+                    <text>Submit</text>
+                }
+            </button>
+            <button type="button" class="btn btn-secondary ms-2" @onclick="ResetForm">Reset</button>
+        </div>
+    </EditForm>
+
+    @if (sanitizedPreview != null)
+    {
+        <div class="mt-4">
+            <h5>Sanitized Data Preview:</h5>
+            <div class="card">
+                <div class="card-body">
+                    <p><strong>Username:</strong> @sanitizedPreview.Username</p>
+                    <p><strong>Email:</strong> @sanitizedPreview.Email</p>
+                    <p><strong>Comments:</strong> @(sanitizedPreview.Comments ?? "None")</p>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private User userModel = new User();
+    private bool isSubmitting = false;
+    private string submitMessage = string.Empty;
+    private bool isSuccess = false;
+    private Dictionary<string, string> realtimeValidationErrors = new();
+    private User? sanitizedPreview = null;
+
+    private void ValidateRealTime(string input, string fieldName)
+    {
+        realtimeValidationErrors.Remove(fieldName);
+
+        if (string.IsNullOrEmpty(input))
+            return;
+
+        var warnings = new List<string>();
+
+        // Check for potentially malicious content
+        if (ValidationService.ContainsMaliciousContent(input))
+        {
+            warnings.Add("Contains potentially harmful content");
+        }
+
+        // Field-specific validation
+        switch (fieldName)
+        {
+            case "username":
+                if (!ValidationService.IsValidUsername(input))
+                {
+                    warnings.Add("Username format is invalid");
+                }
+                break;
+            case "email":
+                if (!ValidationService.IsValidEmail(input))
+                {
+                    warnings.Add("Email format is invalid");
+                }
+                break;
+            case "comments":
+                if (input != ValidationService.FilterHtmlTags(input))
+                {
+                    warnings.Add("HTML tags will be removed");
+                }
+                break;
+        }
+
+        if (warnings.Any())
+        {
+            realtimeValidationErrors[fieldName] = string.Join(", ", warnings);
+        }
+    }
+
+    private async Task HandleValidSubmit()
+    {
+        isSubmitting = true;
+        submitMessage = string.Empty;
+        
+        try
+        {
+            // Additional server-side validation
+            if (!ValidationService.IsValidInput(userModel.Username) ||
+                !ValidationService.IsValidInput(userModel.Email) ||
+                !ValidationService.IsValidInput(userModel.Comments ?? ""))
+            {
+                submitMessage = "Input validation failed. Please check your data for potentially harmful content.";
+                isSuccess = false;
+                return;
+            }
+
+            // Sanitize all inputs before processing
+            var sanitizedUser = new User
+            {
+                Username = ValidationService.SanitizeInput(userModel.Username),
+                Email = ValidationService.SanitizeInput(userModel.Email),
+                Comments = string.IsNullOrEmpty(userModel.Comments) 
+                    ? null 
+                    : ValidationService.FilterHtmlTags(ValidationService.SanitizeInput(userModel.Comments))
+            };
+
+            // Simulate processing delay
+            await Task.Delay(1000);
+
+            // Here you would save to database with sanitized data
+            // DatabaseService.SaveUser(sanitizedUser);
+
+            sanitizedPreview = sanitizedUser;
+            submitMessage = "User registered successfully with sanitized data!";
+            isSuccess = true;
+            
+            // Reset form after successful submission
+            await Task.Delay(2000);
+            ResetForm();
+        }
+        catch (Exception ex)
+        {
+            submitMessage = $"An error occurred: {ex.Message}";
+            isSuccess = false;
+        }
+        finally
+        {
+            isSubmitting = false;
+        }
+    }
+
+    private void HandleInvalidSubmit()
+    {
+        submitMessage = "Please correct the validation errors and try again.";
+        isSuccess = false;
+    }
+
+    private void ResetForm()
+    {
+        userModel = new User();
+        submitMessage = string.Empty;
+        isSuccess = false;
+        realtimeValidationErrors.Clear();
+        sanitizedPreview = null;
+    }
+}

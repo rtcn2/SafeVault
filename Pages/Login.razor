@@ -1,0 +1,288 @@
+@page "/login"
+@using SafeVault.Models
+@using SafeVault.Database
+@inject ISecureDatabaseService DatabaseService
+@inject NavigationManager Navigation
+
+<PageTitle>Secure Login</PageTitle>
+
+<div class="container">
+    <div class="row justify-content-center">
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header">
+                    <h4 class="mb-0">
+                        <span class="bi bi-shield-lock"></span>
+                        Secure Login
+                    </h4>
+                </div>
+                <div class="card-body">
+                    @if (!string.IsNullOrEmpty(errorMessage))
+                    {
+                        <div class="alert alert-danger" role="alert">
+                            <span class="bi bi-exclamation-triangle"></span>
+                            @errorMessage
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrEmpty(successMessage))
+                    {
+                        <div class="alert alert-success" role="alert">
+                            <span class="bi bi-check-circle"></span>
+                            @successMessage
+                        </div>
+                    }
+
+                    <EditForm Model="@loginModel" OnValidSubmit="@HandleLogin" OnInvalidSubmit="@HandleInvalidLogin">
+                        <DataAnnotationsValidator />
+
+                        <div class="form-group mb-3">
+                            <label for="username" class="form-label">
+                                <span class="bi bi-person"></span>
+                                Username:
+                            </label>
+                            <InputText id="username" class="form-control" @bind-Value="loginModel.Username" 
+                                       @oninput="@((ChangeEventArgs e) => ValidateUsernameRealTime(e.Value?.ToString() ?? ""))" 
+                                       placeholder="Enter your username" />
+                            <ValidationMessage For="@(() => loginModel.Username)" />
+                            @if (!string.IsNullOrEmpty(usernameWarning))
+                            {
+                                <div class="text-warning small">
+                                    <span class="bi bi-exclamation-triangle"></span>
+                                    @usernameWarning
+                                </div>
+                            }
+                        </div>
+
+                        <div class="form-group mb-3">
+                            <label for="password" class="form-label">
+                                <span class="bi bi-key"></span>
+                                Password:
+                            </label>
+                            <div class="input-group">
+                                <InputText id="password" type="@passwordInputType" class="form-control" 
+                                           @bind-Value="loginModel.Password" 
+                                           @oninput="@((ChangeEventArgs e) => ValidatePasswordRealTime(e.Value?.ToString() ?? ""))"
+                                           placeholder="Enter your password" />
+                                <button type="button" class="btn btn-outline-secondary" @onclick="TogglePasswordVisibility">
+                                    <span class="bi @passwordToggleIcon"></span>
+                                </button>
+                            </div>
+                            <ValidationMessage For="@(() => loginModel.Password)" />
+                            @if (!string.IsNullOrEmpty(passwordWarning))
+                            {
+                                <div class="text-warning small">
+                                    <span class="bi bi-exclamation-triangle"></span>
+                                    @passwordWarning
+                                </div>
+                            }
+                        </div>
+
+                        <div class="form-group mb-3">
+                            <div class="form-check">
+                                <InputCheckbox id="rememberMe" class="form-check-input" @bind-Value="loginModel.RememberMe" />
+                                <label class="form-check-label" for="rememberMe">
+                                    Remember me (extends session to 30 days)
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="d-grid gap-2">
+                            <button type="submit" class="btn btn-primary" disabled="@isLoggingIn">
+                                @if (isLoggingIn)
+                                {
+                                    <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                                    <text> Authenticating...</text>
+                                }
+                                else
+                                {
+                                    <span class="bi bi-box-arrow-in-right"></span>
+                                    <text> Login</text>
+                                }
+                            </button>
+                        </div>
+                    </EditForm>
+
+                    <div class="mt-3 text-center">
+                        <hr />
+                        <p class="mb-0">
+                            Don't have an account? 
+                            <a href="/form" class="text-decoration-none">Register here</a>
+                        </p>
+                        <p class="small text-muted mt-2">
+                            <span class="bi bi-info-circle"></span>
+                            Account will be locked after 5 failed attempts for security.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            @if (authResult != null && authResult.Success)
+            {
+                <div class="card mt-3">
+                    <div class="card-header bg-success text-white">
+                        <h6 class="mb-0">
+                            <span class="bi bi-check-circle"></span>
+                            Authentication Successful
+                        </h6>
+                    </div>
+                    <div class="card-body">
+                        <p><strong>User ID:</strong> @authResult.UserId</p>
+                        <p><strong>Username:</strong> @authResult.Username</p>
+                        <p><strong>Email:</strong> @authResult.Email</p>
+                        <p><strong>Token:</strong> <code>@(authResult.AuthToken.Substring(0, Math.Min(20, authResult.AuthToken.Length)))...</code></p>
+                        <small class="text-muted">
+                            <span class="bi bi-shield-check"></span>
+                            Secure authentication token generated for this session.
+                        </small>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private LoginModel loginModel = new LoginModel();
+    private bool isLoggingIn = false;
+    private string errorMessage = string.Empty;
+    private string successMessage = string.Empty;
+    private string usernameWarning = string.Empty;
+    private string passwordWarning = string.Empty;
+    private string passwordInputType = "password";
+    private string passwordToggleIcon = "bi-eye";
+    private AuthenticationResult? authResult = null;
+
+    private void ValidateUsernameRealTime(string input)
+    {
+        usernameWarning = string.Empty;
+
+        if (string.IsNullOrEmpty(input))
+            return;
+
+        var warnings = new List<string>();
+
+        if (input.Length < 3)
+            warnings.Add("Username too short");
+
+        if (input.Length > 50)
+            warnings.Add("Username too long");
+
+        if (!System.Text.RegularExpressions.Regex.IsMatch(input, @"^[a-zA-Z0-9_]+$"))
+            warnings.Add("Only letters, numbers, and underscores allowed");
+
+        // Check for suspicious patterns
+        if (input.Contains("<") || input.Contains(">") || input.Contains("'") || input.Contains("\""))
+            warnings.Add("Contains potentially harmful characters");
+
+        if (warnings.Any())
+            usernameWarning = string.Join(", ", warnings);
+    }
+
+    private void ValidatePasswordRealTime(string input)
+    {
+        passwordWarning = string.Empty;
+
+        if (string.IsNullOrEmpty(input))
+            return;
+
+        var warnings = new List<string>();
+
+        if (input.Length < 8)
+            warnings.Add("Password should be at least 8 characters");
+
+        if (input.Length > 100)
+            warnings.Add("Password too long");
+
+        // Check for suspicious patterns that might indicate injection attempts
+        if (input.Contains("'") || input.Contains("\"") || input.Contains(";") || input.Contains("--"))
+            warnings.Add("Contains potentially harmful characters");
+
+        if (warnings.Any())
+            passwordWarning = string.Join(", ", warnings);
+    }
+
+    private void TogglePasswordVisibility()
+    {
+        if (passwordInputType == "password")
+        {
+            passwordInputType = "text";
+            passwordToggleIcon = "bi-eye-slash";
+        }
+        else
+        {
+            passwordInputType = "password";
+            passwordToggleIcon = "bi-eye";
+        }
+    }
+
+    private async Task HandleLogin()
+    {
+        isLoggingIn = true;
+        errorMessage = string.Empty;
+        successMessage = string.Empty;
+
+        try
+        {
+            // Get client information for security logging
+            var ipAddress = "127.0.0.1"; // In real app, get from HttpContext
+            var userAgent = "SafeVault Blazor App"; // In real app, get from HttpContext
+
+            // Attempt authentication with secure database service
+            authResult = await DatabaseService.AuthenticateUserAsync(
+                loginModel.Username, 
+                loginModel.Password, 
+                ipAddress, 
+                userAgent);
+
+            if (authResult.Success)
+            {
+                successMessage = "Login successful! Authentication token generated.";
+                
+                // In a real application, you would:
+                // 1. Store the auth token securely (HttpContext.Session or secure cookie)
+                // 2. Set up authentication claims
+                // 3. Redirect to dashboard or protected area
+                
+                await Task.Delay(1500); // Show success message briefly
+                // Navigation.NavigateTo("/dashboard");
+            }
+            else
+            {
+                errorMessage = authResult.ErrorMessage;
+                
+                // Clear password field on failed login for security
+                loginModel.Password = string.Empty;
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "An error occurred during login. Please try again.";
+            
+            // Log the exception (in real app, use proper logging framework)
+            Console.WriteLine($"Login error: {ex.Message}");
+        }
+        finally
+        {
+            isLoggingIn = false;
+        }
+    }
+
+    private void HandleInvalidLogin()
+    {
+        errorMessage = "Please correct the validation errors and try again.";
+    }
+
+    public class LoginModel
+    {
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Username is required")]
+        [System.ComponentModel.DataAnnotations.StringLength(50, MinimumLength = 3, ErrorMessage = "Username must be between 3 and 50 characters")]
+        public string Username { get; set; } = string.Empty;
+
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Password is required")]
+        [System.ComponentModel.DataAnnotations.StringLength(100, MinimumLength = 8, ErrorMessage = "Password must be between 8 and 100 characters")]
+        public string Password { get; set; } = string.Empty;
+
+        public bool RememberMe { get; set; } = false;
+    }
+}
