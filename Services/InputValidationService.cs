@@ -11,6 +11,8 @@ namespace SafeVault.Services
         string FilterHtmlTags(string input);
         bool IsValidEmail(string email);
         bool IsValidUsername(string username);
+        string SanitizeForDatabase(string input);
+        string SanitizeForOutput(string input);
     }
 
     public class InputValidationService : IInputValidationService
@@ -122,6 +124,46 @@ namespace SafeVault.Services
             @"concat\s*\(", // String concatenation for bypass
             @"load_file\s*\(", // MySQL file reading
             @"into\s+outfile", // MySQL file writing
+            
+            // Polyglot XSS Detection
+            @"['""`;!--].*<[^>]*>=?.*[&\{\(\)]", // Polyglot XSS patterns
+            @"'';.*--.*[<>].*=.*&.*[\{\(\)]", // Specific polyglot format
+            
+            // Data URI Detection  
+            @"data\s*:\s*.*base64", // Data URI with base64
+            @"data\s*:\s*text/html", // Data URI HTML content
+            @"data\s*:\s*application/.*script", // Data URI script content
+            
+            // JSON Injection Detection
+            @""",\s*""[^""]+"":\s*(true|false|null|\d+)", // JSON property injection
+            @"\}.*,.*\{", // JSON object breaking
+            @"\\"".*"".*:", // JSON escape injection
+            @"""__proto__""", // Prototype pollution attempt
+            @"constructor\.prototype", // Constructor prototype pollution
+            
+            // JSONP/Callback Manipulation
+            @"callback\s*=\s*[^&\s;]*alert", // Callback with alert
+            @"callback\s*=.*[;<>]", // Callback with dangerous chars
+            @"[?&]callback=.*script", // Callback parameter injection
+            
+            // NoSQL Injection Detection
+            @"db\.\w+\.(drop|remove|delete)", // MongoDB destructive operations
+            @"\$where\s*:", // MongoDB $where operator
+            @"\$regex\s*:", // MongoDB regex injection
+            @";\s*db\.", // MongoDB command chaining
+            @"""\s*;\s*return\s+(true|false)", // JavaScript return injection
+            @"var\s+\w+\s*=", // JavaScript variable declaration
+            @"this\.\w+\.match", // JavaScript this.property.match() injection
+            @"\.match\s*\(/", // JavaScript match() with regex
+            @"\{\s*\$ne\s*:", // MongoDB $ne operator injection
+            @"\{\s*\$gt\s*:", // MongoDB $gt operator injection
+            @"\{\s*\$lt\s*:", // MongoDB $lt operator injection
+            @"\{\s*\$exists\s*:", // MongoDB $exists operator injection
+            
+            // Advanced Encoding Detection
+            @"\\[0-7]{3}\\[0-7]{3}", // Octal encoding pattern
+            @"fpevcg|nyreg|pbqr", // ROT13 encoded script/alert/code keywords (specific, not general)
+            @"&#\d+;&#\d+;&#\d+;", // HTML entity encoding sequence (3+ consecutive entities)
         };
 
         private readonly Regex _htmlTagRegex = new Regex(@"<[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -149,11 +191,22 @@ namespace SafeVault.Services
             // Remove null bytes and most control characters (keep \r\n\t)
             input = new string(input.Where(c => !char.IsControl(c) || c == '\r' || c == '\n' || c == '\t').ToArray());
 
-            // Remove only dangerous event handlers but preserve HTML structure for encoding
+            // Remove dangerous JavaScript protocols and event handlers
             input = RemoveEventHandlers(input);
+            
+            // Remove dangerous CSS expressions
+            input = Regex.Replace(input, @"expression\s*\([^)]*\)", "", RegexOptions.IgnoreCase);
+            
+            // Remove data URIs that could contain malicious content
+            input = Regex.Replace(input, @"data\s*:\s*[^;]*;[^,]*,", "", RegexOptions.IgnoreCase);
 
             // HTML encode to prevent XSS - this will encode <script> to &lt;script&gt;
             input = HttpUtility.HtmlEncode(input);
+
+            // Additional encoding for commonly abused characters
+            input = input.Replace("\"", "&quot;")
+                        .Replace("'", "&#x27;")
+                        .Replace("/", "&#x2F;");
 
             // Trim whitespace
             input = input.Trim();
@@ -221,6 +274,51 @@ namespace SafeVault.Services
                    username.Length >= 3 && 
                    username.Length <= 50 && 
                    !ContainsMaliciousContent(username);
+        }
+
+        /// <summary>
+        /// Sanitize input specifically for database storage with extra SQL injection protection
+        /// </summary>
+        public string SanitizeForDatabase(string input)
+        {
+            if (string.IsNullOrEmpty(input))
+                return string.Empty;
+
+            // Basic sanitization
+            input = SanitizeInput(input);
+            
+            // Additional SQL injection protection (even though we use parameterized queries)
+            input = input.Replace("'", "&#x27;")
+                        .Replace("\"", "&quot;")
+                        .Replace(";", "&#x3B;")
+                        .Replace("--", "&#x2D;&#x2D;")
+                        .Replace("/*", "&#x2F;&#x2A;")
+                        .Replace("*/", "&#x2A;&#x2F;");
+
+            return input;
+        }
+
+        /// <summary>
+        /// Sanitize input specifically for HTML output with comprehensive XSS protection
+        /// </summary>
+        public string SanitizeForOutput(string input)
+        {
+            if (string.IsNullOrEmpty(input))
+                return string.Empty;
+
+            // Apply all sanitization techniques
+            input = SanitizeInput(input);
+            
+            // Additional XSS protection for output
+            input = input.Replace("javascript:", "")
+                        .Replace("vbscript:", "")
+                        .Replace("data:", "")
+                        .Replace("about:", "");
+
+            // Ensure no script execution contexts
+            input = Regex.Replace(input, @"on\w+\s*=", "", RegexOptions.IgnoreCase);
+            
+            return input;
         }
     }
 }

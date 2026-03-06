@@ -92,7 +92,7 @@ namespace SafeVault.Services
                 return new LoginResult
                 {
                     Success = false,
-                    ErrorMessage = $"Account is locked. Try again in {lockoutRemaining.TotalMinutes:F0} minutes.",
+                    ErrorMessage = "Authentication failed. Please try again later.",
                     FailureReason = LoginFailureReason.AccountLocked,
                     LockoutTimeRemaining = lockoutRemaining
                 };

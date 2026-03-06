@@ -75,9 +75,9 @@
             <h5>Sanitized Data Preview:</h5>
             <div class="card">
                 <div class="card-body">
-                    <p><strong>Username:</strong> @sanitizedPreview.Username</p>
-                    <p><strong>Email:</strong> @sanitizedPreview.Email</p>
-                    <p><strong>Comments:</strong> @(sanitizedPreview.Comments ?? "None")</p>
+                    <p><strong>Username:</strong> @ValidationService.SanitizeForOutput(sanitizedPreview.Username)</p>
+                    <p><strong>Email:</strong> @ValidationService.SanitizeForOutput(sanitizedPreview.Email)</p>
+                    <p><strong>Comments:</strong> @(sanitizedPreview.Comments != null ? ValidationService.SanitizeForOutput(sanitizedPreview.Comments) : "None")</p>
                 </div>
             </div>
         </div>
@@ -156,11 +156,11 @@
             // Sanitize all inputs before processing
             var sanitizedUser = new User
             {
-                Username = ValidationService.SanitizeInput(userModel.Username),
-                Email = ValidationService.SanitizeInput(userModel.Email),
+                Username = ValidationService.SanitizeForDatabase(userModel.Username),
+                Email = ValidationService.SanitizeForDatabase(userModel.Email),
                 Comments = string.IsNullOrEmpty(userModel.Comments) 
                     ? null 
-                    : ValidationService.FilterHtmlTags(ValidationService.SanitizeInput(userModel.Comments))
+                    : ValidationService.FilterHtmlTags(ValidationService.SanitizeForDatabase(userModel.Comments))
             };
 
             // Simulate processing delay

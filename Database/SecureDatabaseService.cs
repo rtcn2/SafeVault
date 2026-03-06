@@ -699,10 +699,10 @@ namespace SafeVault.Database
                     WHERE UserID = @UserID";
 
                 using var command = new SqlCommand(updateQuery, connection);
-                command.Parameters.Add("@Username", SqlDbType.VarChar, 50).Value = _validationService.SanitizeInput(user.Username);
-                command.Parameters.Add("@Email", SqlDbType.VarChar, 100).Value = _validationService.SanitizeInput(user.Email);
-                command.Parameters.Add("@Comments", SqlDbType.NVarChar).Value = _validationService.SanitizeInput(user.Comments ?? "");
-                command.Parameters.Add("@ModifiedBy", SqlDbType.VarChar, 50).Value = modifiedBy;
+                command.Parameters.Add("@Username", SqlDbType.VarChar, 50).Value = _validationService.SanitizeForDatabase(user.Username);
+                command.Parameters.Add("@Email", SqlDbType.VarChar, 100).Value = _validationService.SanitizeForDatabase(user.Email);
+                command.Parameters.Add("@Comments", SqlDbType.NVarChar).Value = _validationService.SanitizeForDatabase(user.Comments ?? "");
+                command.Parameters.Add("@ModifiedBy", SqlDbType.VarChar, 50).Value = _validationService.SanitizeForDatabase(modifiedBy);
 
                 var rowsAffected = await command.ExecuteNonQueryAsync();
                 return rowsAffected > 0;
