@@ -1,6 +1,19 @@
-﻿<div class="top-row ps-3 navbar navbar-dark">
+﻿@using SafeVault.Authorization
+@using SafeVault.Components
+@using SafeVault.Services
+@inject ISessionService SessionService
+@inject IJSRuntime JSRuntime
+@implements IDisposable
+
+<div class="top-row ps-3 navbar navbar-dark">
     <div class="container-fluid">
-        <a class="navbar-brand" href="">SafeVault</a>
+        <a class="navbar-brand" href="">
+            🔐 SafeVault 
+            @if (_currentUser.IsAuthenticated)
+            {
+                <small class="badge bg-@GetRoleBadgeColor(_currentUser.Role) ms-2">@_currentUser.Role</small>
+            }
+        </a>
         <button title="Navigation menu" class="navbar-toggler" @onclick="ToggleNavMenu">
             <span class="navbar-toggler-icon"></span>
         </button>
@@ -9,46 +22,224 @@
 
 <div class="@NavMenuCssClass nav-scrollable" @onclick="ToggleNavMenu">
     <nav class="nav flex-column">
+        <!-- Always visible navigation items -->
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
-                <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> Home
+                <span class="bi bi-house-door-fill" aria-hidden="true"></span> Home
             </NavLink>
         </div>
+        
+        <!-- Guest/Public access items -->
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="counter">
-                <span class="bi bi-plus-square-fill-nav-menu" aria-hidden="true"></span> Counter
+                <span class="bi bi-plus-square-fill" aria-hidden="true"></span> Counter
             </NavLink>
         </div>
+
+        <!-- User level and above -->
+        @if (_currentUser.IsAuthenticated || !_userChecked)
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="weather">
+                    <span class="bi bi-list-nested" aria-hidden="true"></span> Weather
+                </NavLink>
+            </div>
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="form">
+                    <span class="bi bi-shield-check" aria-hidden="true"></span> Secure Form
+                </NavLink>
+            </div>
+        }
+
+        <!-- Authentication Section -->
+        <hr class="text-white-50" />
         <div class="nav-item px-3">
-            <NavLink class="nav-link" href="weather">
-                <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Weather
-            </NavLink>
+            <small class="text-white-50 fw-bold">AUTHENTICATION</small>
         </div>
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="form">
-                <span class="bi bi-lock-fill" aria-hidden="true"></span> Secure Form
-            </NavLink>
-        </div>
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="login">
-                <span class="bi bi-box-arrow-in-right" aria-hidden="true"></span> Login
-            </NavLink>
-        </div>
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="search">
-                <span class="bi bi-search" aria-hidden="true"></span> Search Users
-            </NavLink>
-        </div>
+
+        @if (!_currentUser.IsAuthenticated)
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="login">
+                    <span class="bi bi-box-arrow-in-right" aria-hidden="true"></span> Login (SHA-256)
+                </NavLink>
+            </div>
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="secure-login">
+                    <span class="bi bi-shield-lock" aria-hidden="true"></span> Secure Login (Argon2)
+                </NavLink>
+            </div>
+        }
+        else
+        {
+            <div class="nav-item px-3">
+                <div class="nav-link text-info">
+                    <span class="bi bi-person-check" aria-hidden="true"></span> 
+                    Logged in as: <strong>@_currentUser.Username</strong>
+                </div>
+            </div>
+            <div class="nav-item px-3">
+                <button class="btn btn-outline-light btn-sm w-100" @onclick="LogoutAsync">
+                    <span class="bi bi-box-arrow-right"></span> Logout
+                </button>
+            </div>
+        }
+
+        <!-- User Management Section (User level and above) -->
+        @if (_currentUser.HasPermission(Permission.ViewUsers))
+        {
+            <hr class="text-white-50" />
+            <div class="nav-item px-3">
+                <small class="text-white-50 fw-bold">USER MANAGEMENT</small>
+            </div>
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="search">
+                    <span class="bi bi-search" aria-hidden="true"></span> Search Users
+                </NavLink>
+            </div>
+        }
+
+        <!-- Administrative Section (Moderator and above) -->
+        @if (_currentUser.HasPermission(Permission.ViewSecurityLogs))
+        {
+            <hr class="text-white-50" />
+            <div class="nav-item px-3">
+                <small class="text-white-50 fw-bold">SECURITY</small>
+            </div>
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="security-logs">
+                    <span class="bi bi-file-earmark-text" aria-hidden="true"></span> Security Logs
+                </NavLink>
+            </div>
+        }
+
+        <!-- Administrative Section (Administrator only) -->
+        @if (_currentUser.HasPermission(Permission.ViewAdminDashboard))
+        {
+            <hr class="text-white-50" />
+            <div class="nav-item px-3">
+                <small class="text-white-50 fw-bold">ADMINISTRATION</small>
+            </div>
+            <div class="nav-item px-3">
+                <NavLink class="nav-link text-warning" href="admin">
+                    <span class="bi bi-gear-fill" aria-hidden="true"></span> Admin Dashboard
+                </NavLink>
+            </div>
+        }
+
+        @if (_currentUser.HasPermission(Permission.ManageRoles))
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="admin/roles">
+                    <span class="bi bi-people" aria-hidden="true"></span> Role Management
+                </NavLink>
+            </div>
+        }
+
+        @if (_currentUser.HasPermission(Permission.ViewAuditLogs))
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="admin/audit">
+                    <span class="bi bi-journal-text" aria-hidden="true"></span> Audit Logs
+                </NavLink>
+            </div>
+        }
+
+        <!-- System Information -->
+        @if (_currentUser.IsAuthenticated)
+        {
+            <hr class="text-white-50" />
+            <div class="nav-item px-3">
+                <div class="small text-white-50">
+                    <div><strong>Role:</strong> @_currentUser.Role</div>
+                    <div><strong>Permissions:</strong> @_currentUser.Permissions.Count()</div>
+                    <div><strong>Session:</strong> Active</div>
+                </div>
+            </div>
+        }
     </nav>
 </div>
 
 @code {
     private bool collapseNavMenu = true;
+    private bool _userChecked = false;
+    private AuthorizationContext _currentUser = new();
 
     private string? NavMenuCssClass => collapseNavMenu ? "collapse" : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadUserContextAsync();
+        SessionService.OnAuthenticationStateChanged += OnAuthenticationStateChanged;
+    }
+
+    private async Task LoadUserContextAsync()
+    {
+        try
+        {
+            _currentUser = await SessionService.GetAuthorizationContextAsync();
+            _userChecked = true;
+            StateHasChanged();
+        }
+        catch
+        {
+            _currentUser = new AuthorizationContext
+            {
+                UserId = 0,
+                Username = "Guest",
+                Role = UserRole.Guest,
+                IsAuthenticated = false
+            };
+            _userChecked = true;
+        }
+    }
+
+    private void OnAuthenticationStateChanged()
+    {
+        InvokeAsync(async () =>
+        {
+            await LoadUserContextAsync();
+            StateHasChanged();
+        });
+    }
+
+    private async Task LogoutAsync()
+    {
+        try
+        {
+            await SessionService.ClearSessionAsync();
+            
+            // Show logout confirmation
+            await JSRuntime.InvokeVoidAsync("alert", "You have been successfully logged out.");
+            
+            // Redirect to home
+            await JSRuntime.InvokeVoidAsync("window.location.assign", "/");
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("console.error", $"Logout error: {ex.Message}");
+        }
+    }
 
     private void ToggleNavMenu()
     {
         collapseNavMenu = !collapseNavMenu;
+    }
+
+    private string GetRoleBadgeColor(UserRole role)
+    {
+        return role switch
+        {
+            UserRole.Administrator => "danger",
+            UserRole.Moderator => "warning",
+            UserRole.User => "primary",
+            UserRole.Guest => "secondary",
+            _ => "light"
+        };
+    }
+
+    public void Dispose()
+    {
+        SessionService.OnAuthenticationStateChanged -= OnAuthenticationStateChanged;
     }
 }

@@ -17,6 +17,7 @@ namespace SafeVault.Services
     {
         // Common malicious patterns to detect
         private readonly string[] _maliciousPatterns = {
+            // XSS Detection
             @"<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>", // Script tags
             @"javascript:", // JavaScript protocol
             @"vbscript:", // VBScript protocol
@@ -31,16 +32,96 @@ namespace SafeVault.Services
             @"document\.cookie", // Cookie access
             @"document\.write", // Document write
             @"window\.location", // Window location manipulation
-            @"\bunion\s+select\b", // SQL Union attacks
-            @";\s*drop\s+table\b", // SQL Drop table
-            @";\s*delete\s+from\b", // SQL Delete
-            @";\s*update\s+\w+\s+set\b", // SQL Update
-            @";\s*insert\s+into\b", // SQL Insert
-            @"'.*or.*'.*=.*'", // SQL OR injection
-            @""".*or.*"".*=.*""", // SQL OR injection with double quotes
+            
+            // SQL Injection Detection 
+            @"'\s*union\s+", // Union-based SQL injection (flexible)
+            @"union\s+select", // Union select patterns
+            @"union\s+all\s+select", // Union all select patterns
+            @"'\s*or\s+'", // Basic OR injection
+            @""".*or.*""", // OR injection with double quotes
+            @"'\s*and\s+\d+=\d+", // AND 1=1 type injections
+            @"'\s*or\s+\d+=\d+", // OR 1=1 type injections
+            @"'\s*and\s+'[^']*'='[^']*'", // AND 'a'='a' type injections
+            @";\s*drop\s+table", // SQL Drop table
+            @";\s*delete\s+from", // SQL Delete
+            @";\s*update\s+\w+\s+set", // SQL Update  
+            @";\s*insert\s+into", // SQL Insert
+            @";\s*create\s+table", // SQL Create table
             @"\b(exec|execute)\s*\(", // SQL Execute
             @"xp_cmdshell", // SQL Server command execution
-            @"sp_executesql" // SQL Server dynamic SQL execution
+            @"sp_executesql", // SQL Server dynamic SQL execution
+            @"waitfor\s+delay", // Time-based SQL injection
+            @"benchmark\s*\(", // MySQL benchmark function
+            @"pg_sleep\s*\(", // PostgreSQL sleep function
+            @"--\s*$", // SQL comments at end
+            @"/\*.*\*/", // SQL block comments
+            @"1'='1", // Common bypass attempt
+            @"1""=""1", // Common bypass with double quotes
+            
+            // Command Injection Detection
+            @";\s*cat\s+", // Unix cat command
+            @";\s*ls\s+", // Unix ls command
+            @";\s*pwd\s*", // Unix pwd command
+            @";\s*whoami\s*", // whoami command
+            @";\s*id\s*", // Unix id command
+            @";\s*ps\s+", // Process listing
+            @";\s*netstat\s+", // Network status
+            @";\s*rm\s+", // Remove command
+            @";\s*mv\s+", // Move command
+            @";\s*cp\s+", // Copy command
+            @";\s*chmod\s+", // Change permissions
+            @"&&\s*", // Command chaining
+            @"&\s+", // Single ampersand command chaining
+            @"\|\s*", // Pipe operator
+            @"`[^`]*`", // Command substitution
+            @"\$\([^)]*\)", // Command substitution
+            @">\s*/", // Output redirection to system paths
+            @"<\s*/", // Input redirection from system paths
+            
+            // Path Traversal Detection
+            @"\.\./", // Unix path traversal
+            @"\.\.\\", // Windows path traversal  
+            @"\.\.%2f", // URL encoded path traversal
+            @"\.\.%5c", // URL encoded Windows path traversal            @"%2e%2e%2f", // Double URL encoded path traversal
+            @"%2e%2e%5c", // Double URL encoded Windows path traversal  
+            @"%2e%2e/", // Mixed encoding path traversal
+            @"%2e%2e%2f%2e%2e%2f", // Multiple directory traversal
+            @"%2e%2e%2f.*%2fetc%2f", // Targeting system files
+            @"%252f", // Double URL encoded forward slash
+            @"%252e", // Double URL encoded dot
+            @"\.\.%252f", // Mixed single and double encoding
+            @"%c0%af", // UTF-8 encoded forward slash bypass
+            @"%c1%1c", // UTF-8 encoded backslash bypass
+            @"..%c0%af", // UTF-8 path traversal            @"/etc/passwd", // Common target file
+            @"/etc/shadow", // Common target file
+            @"\\windows\\system32", // Windows system directory
+            @"\.\.(.){0,20}/", // Advanced path traversal with wildcards
+            
+            // LDAP Injection Detection
+            @"\)\s*\(\s*\|", // LDAP OR injection
+            @"\)\s*\(\s*&", // LDAP AND injection  
+            @"\*\)\s*\(", // LDAP wildcard injection
+            @"\(\s*\|\s*\(", // LDAP complex OR
+            @"password\s*=\s*\*", // LDAP password wildcard
+            
+            // URL Encoding Bypass Detection
+            @"%3c.*%3e", // Encoded angle brackets
+            @"%22.*%22", // Encoded quotes
+            @"%27.*%27", // Encoded single quotes
+            @"%3b", // Encoded semicolon
+            @"%7c", // Encoded pipe
+            @"%26", // Encoded ampersand
+            @"%60", // Encoded backtick
+            
+            // Other Injection Detection
+            @"alert\s*\(", // JavaScript alert
+            @"prompt\s*\(", // JavaScript prompt
+            @"confirm\s*\(", // JavaScript confirm
+            @"fromcharcode\s*\(", // Character encoding bypass
+            @"char\s*\(", // SQL char function for bypass
+            @"concat\s*\(", // String concatenation for bypass
+            @"load_file\s*\(", // MySQL file reading
+            @"into\s+outfile", // MySQL file writing
         };
 
         private readonly Regex _htmlTagRegex = new Regex(@"<[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -68,13 +149,34 @@ namespace SafeVault.Services
             // Remove null bytes and most control characters (keep \r\n\t)
             input = new string(input.Where(c => !char.IsControl(c) || c == '\r' || c == '\n' || c == '\t').ToArray());
 
-            // HTML encode to prevent XSS
+            // Remove only dangerous event handlers but preserve HTML structure for encoding
+            input = RemoveEventHandlers(input);
+
+            // HTML encode to prevent XSS - this will encode <script> to &lt;script&gt;
             input = HttpUtility.HtmlEncode(input);
 
             // Trim whitespace
             input = input.Trim();
 
             return input;
+        }
+
+        private string RemoveEventHandlers(string input)
+        {
+            if (string.IsNullOrEmpty(input))
+                return string.Empty;
+
+            string result = input;
+            
+            // Remove only dangerous event handlers but keep HTML structure
+            result = Regex.Replace(result, @"on\w+\s*=\s*[""'][^""']*[""']", "", RegexOptions.IgnoreCase);
+            result = Regex.Replace(result, @"on\w+\s*=\s*[^>\s]*", "", RegexOptions.IgnoreCase);
+            
+            // Remove dangerous protocols
+            result = Regex.Replace(result, @"javascript\s*:", "", RegexOptions.IgnoreCase);
+            result = Regex.Replace(result, @"vbscript\s*:", "", RegexOptions.IgnoreCase);
+
+            return result;
         }
 
         public bool ContainsMaliciousContent(string input)

@@ -1,0 +1,446 @@
+@page "/admin"
+@using SafeVault.Authorization
+@using SafeVault.Components
+@using SafeVault.Database
+@using SafeVault.Models
+@using SafeVault.Services
+@inject IAuthorizationService AuthorizationService
+@inject ISecureDatabaseService DatabaseService
+@inject ISessionService SessionService
+@inject IJSRuntime JSRuntime
+
+<RouteGuard RequiredRole="Administrator" ShowRoleHierarchy="true">
+    <div class="container-fluid">
+        <div class="row">
+            <div class="col-12">
+                <div class="d-flex justify-content-between align-items-center mb-4">
+                    <h1>🔧 Admin Dashboard</h1>
+                    <div class="badge bg-success fs-6">
+                        <i class="bi bi-shield-check"></i> Administrator Access
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Dashboard Statistics -->
+        <div class="row mb-4">
+            <div class="col-md-3">
+                <div class="card bg-primary text-white">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between">
+                            <div>
+                                <h4>@_totalUsers</h4>
+                                <p class="mb-0">Total Users</p>
+                            </div>
+                            <div class="align-self-center">
+                                <i class="bi bi-people fs-1"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="col-md-3">
+                <div class="card bg-success text-white">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between">
+                            <div>
+                                <h4>@_adminCount</h4>
+                                <p class="mb-0">Administrators</p>
+                            </div>
+                            <div class="align-self-center">
+                                <i class="bi bi-shield-check fs-1"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="col-md-3">
+                <div class="card bg-warning text-white">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between">
+                            <div>
+                                <h4>@_moderatorCount</h4>
+                                <p class="mb-0">Moderators</p>
+                            </div>
+                            <div class="align-self-center">
+                                <i class="bi bi-person-badge fs-1"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="col-md-3">
+                <div class="card bg-info text-white">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between">
+                            <div>
+                                <h4>@_userCount</h4>
+                                <p class="mb-0">Regular Users</p>
+                            </div>
+                            <div class="align-self-center">
+                                <i class="bi bi-person fs-1"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Role Management Section -->
+        <div class="row mb-4">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-header">
+                        <h5><i class="bi bi-gear"></i> Role Management</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-6">
+                                <h6>Assign Role to User</h6>
+                                <div class="mb-3">
+                                    <label class="form-label">User ID:</label>
+                                    <input type="number" class="form-control" @bind="_selectedUserId" placeholder="Enter user ID" />
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label">Role:</label>
+                                    <select class="form-select" @bind="_selectedRole">
+                                        @foreach (var role in Enum.GetValues<UserRole>())
+                                        {
+                                            <option value="@role">@role - @GetRoleDescription(role)</option>
+                                        }
+                                    </select>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label">Notes (Optional):</label>
+                                    <textarea class="form-control" @bind="_roleNotes" placeholder="Reason for role assignment"></textarea>
+                                </div>
+                                <button class="btn btn-primary" @onclick="AssignRoleAsync" disabled="@_isLoading">
+                                    <i class="bi bi-person-plus"></i> Assign Role
+                                </button>
+                            </div>
+                            
+                            <div class="col-md-6">
+                                <h6>Role Distribution</h6>
+                                <div class="table-responsive">
+                                    <table class="table table-sm">
+                                        <thead>
+                                            <tr>
+                                                <th>Role</th>
+                                                <th>Count</th>
+                                                <th>Percentage</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach (var stat in _roleStatistics)
+                                            {
+                                                <tr>
+                                                    <td>
+                                                        <span class="badge bg-@GetRoleBadgeColor(stat.Key)">@stat.Key</span>
+                                                    </td>
+                                                    <td>@stat.Value</td>
+                                                    <td>@(Math.Round((double)stat.Value / Math.Max(_totalUsers, 1) * 100, 1))%</td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- System Information -->
+        <div class="row mb-4">
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-header">
+                        <h5><i class="bi bi-info-circle"></i> System Information</h5>
+                    </div>
+                    <div class="card-body">
+                        <table class="table table-borderless">
+                            <tr>
+                                <td><strong>Application:</strong></td>
+                                <td>SafeVault Security System</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Version:</strong></td>
+                                <td>2.0.0 (RBAC Edition)</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Framework:</strong></td>
+                                <td>.NET 9.0 Blazor WebAssembly</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Security Features:</strong></td>
+                                <td>
+                                    <span class="badge bg-success me-1">Argon2 Hashing</span>
+                                    <span class="badge bg-success me-1">RBAC</span>
+                                    <span class="badge bg-success me-1">Input Validation</span>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td><strong>Current User:</strong></td>
+                                <td>@_currentUser.Username (@_currentUser.Role)</td>
+                            </tr>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-header">
+                        <h5><i class="bi bi-shield-check"></i> Permission Matrix</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="table-responsive">
+                            <table class="table table-sm">
+                                <thead>
+                                    <tr>
+                                        <th>Permission</th>
+                                        <th>You Have</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var permission in GetAdminPermissions())
+                                    {
+                                        <tr>
+                                            <td>@permission.ToString().Replace("_", " ")</td>
+                                            <td>
+                                                @if (_currentUserPermissions.Contains(permission))
+                                                {
+                                                    <span class="badge bg-success">✓</span>
+                                                }
+                                                else
+                                                {
+                                                    <span class="badge bg-danger">✗</span>
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Quick Actions -->
+        <div class="row">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-header">
+                        <h5><i class="bi bi-lightning"></i> Quick Actions</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="btn-toolbar" role="toolbar">
+                            <div class="btn-group me-2" role="group">
+                                <button type="button" class="btn btn-outline-primary" @onclick="RefreshDataAsync">
+                                    <i class="bi bi-arrow-clockwise"></i> Refresh Data
+                                </button>
+                                <button type="button" class="btn btn-outline-info" @onclick="ViewSecurityLogs">
+                                    <i class="bi bi-file-earmark-text"></i> View Security Logs
+                                </button>
+                            </div>
+                            <div class="btn-group me-2" role="group">
+                                <button type="button" class="btn btn-outline-warning" @onclick="ViewUserManagement">
+                                    <i class="bi bi-people"></i> User Management
+                                </button>
+                                <button type="button" class="btn btn-outline-success" @onclick="ViewSystemSettings">
+                                    <i class="bi bi-gear"></i> System Settings
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrEmpty(_statusMessage))
+        {
+            <div class="alert alert-@(_statusIsError ? "danger" : "success") alert-dismissible fade show mt-3" role="alert">
+                @_statusMessage
+                <button type="button" class="btn-close" @onclick="ClearStatus"></button>
+            </div>
+        }
+    </div>
+</RouteGuard>
+
+@code {
+    private bool _isLoading = false;
+    private User _currentUser = new();
+    private IEnumerable<Permission> _currentUserPermissions = Enumerable.Empty<Permission>();
+    
+    // Statistics
+    private int _totalUsers = 0;
+    private int _adminCount = 0;
+    private int _moderatorCount = 0;
+    private int _userCount = 0;
+    private Dictionary<UserRole, int> _roleStatistics = new();
+    
+    // Role assignment
+    private int _selectedUserId = 0;
+    private UserRole _selectedRole = UserRole.User;
+    private string _roleNotes = string.Empty;
+    
+    // Status
+    private string _statusMessage = string.Empty;
+    private bool _statusIsError = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDashboardDataAsync();
+    }
+
+    private async Task LoadDashboardDataAsync()
+    {
+        _isLoading = true;
+        
+        try
+        {
+            // Get current user info
+            var userId = await SessionService.GetCurrentUserIdAsync();
+            if (userId > 0)
+            {
+                _currentUser = await DatabaseService.GetUserByIdAsync(userId) ?? new User();
+                _currentUserPermissions = await AuthorizationService.GetUserPermissionsAsync(userId);
+            }
+
+            // Load role statistics
+            _roleStatistics = await DatabaseService.GetRoleStatisticsAsync();
+            
+            _adminCount = _roleStatistics.GetValueOrDefault(UserRole.Administrator, 0);
+            _moderatorCount = _roleStatistics.GetValueOrDefault(UserRole.Moderator, 0);
+            _userCount = _roleStatistics.GetValueOrDefault(UserRole.User, 0);
+            var guestCount = _roleStatistics.GetValueOrDefault(UserRole.Guest, 0);
+            _totalUsers = _adminCount + _moderatorCount + _userCount + guestCount;
+        }
+        catch (Exception ex)
+        {
+            _statusMessage = $"Error loading dashboard data: {ex.Message}";
+            _statusIsError = true;
+        }
+        finally
+        {
+            _isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task AssignRoleAsync()
+    {
+        if (_selectedUserId <= 0)
+        {
+            _statusMessage = "Please enter a valid user ID.";
+            _statusIsError = true;
+            return;
+        }
+
+        _isLoading = true;
+        
+        try
+        {
+            var result = await DatabaseService.UpdateUserRoleAsync(
+                _selectedUserId, 
+                _selectedRole, 
+                _currentUser.Username, 
+                _roleNotes
+            );
+
+            if (result)
+            {
+                _statusMessage = $"Successfully assigned {_selectedRole} role to user {_selectedUserId}.";
+                _statusIsError = false;
+                
+                // Reset form
+                _selectedUserId = 0;
+                _roleNotes = string.Empty;
+                
+                // Reload data
+                await LoadDashboardDataAsync();
+            }
+            else
+            {
+                _statusMessage = "Failed to assign role. Please check the user ID and try again.";
+                _statusIsError = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            _statusMessage = $"Error assigning role: {ex.Message}";
+            _statusIsError = true;
+        }
+        finally
+        {
+            _isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task RefreshDataAsync()
+    {
+        await LoadDashboardDataAsync();
+        _statusMessage = "Dashboard data refreshed successfully.";
+        _statusIsError = false;
+    }
+
+    private void ViewSecurityLogs()
+    {
+        _statusMessage = "Security logs feature coming soon!";
+        _statusIsError = false;
+    }
+
+    private void ViewUserManagement()
+    {
+        _statusMessage = "User management feature coming soon!";
+        _statusIsError = false;
+    }
+
+    private void ViewSystemSettings()
+    {
+        _statusMessage = "System settings feature coming soon!";
+        _statusIsError = false;
+    }
+
+    private void ClearStatus()
+    {
+        _statusMessage = string.Empty;
+    }
+
+    private string GetRoleDescription(UserRole role)
+    {
+        var descriptions = RolePermissions.GetRoleDescriptions();
+        return descriptions.GetValueOrDefault(role, role.ToString());
+    }
+
+    private string GetRoleBadgeColor(UserRole role)
+    {
+        return role switch
+        {
+            UserRole.Administrator => "danger",
+            UserRole.Moderator => "warning",
+            UserRole.User => "primary",
+            UserRole.Guest => "secondary",
+            _ => "light"
+        };
+    }
+
+    private IEnumerable<Permission> GetAdminPermissions()
+    {
+        return new[]
+        {
+            Permission.ViewAdminDashboard,
+            Permission.ManageRoles,
+            Permission.ManageSystem,
+            Permission.ViewAuditLogs,
+            Permission.ViewSecurityLogs,
+            Permission.ManageAuthentication
+        };
+    }
+}

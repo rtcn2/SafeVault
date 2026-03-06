@@ -1,0 +1,270 @@
+@using SafeVault.Authorization
+@using SafeVault.Models
+@implements IDisposable
+@inject IAuthorizationService AuthorizationService
+@inject IJSRuntime JSRuntime
+@inject NavigationManager Navigation
+
+@*
+    RouteGuard component for protecting entire pages/routes
+    Usage: Wrap page content with <RouteGuard RequiredRole="Administrator">
+    Automatically redirects unauthorized users
+*@
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-content-center align-items-center" style="min-height: 200px;">
+        <div class="spinner-border text-primary" role="status">
+            <span class="visually-hidden">Loading...</span>
+        </div>
+        <span class="ms-3">Checking authorization...</span>
+    </div>
+}
+else if (_isAuthorized)
+{
+    @ChildContent
+}
+else
+{
+    <div class="container mt-4">
+        <div class="alert alert-danger">
+            <h4>🚫 Access Denied</h4>
+            <p>You do not have permission to access this page.</p>
+            
+            @if (!string.IsNullOrEmpty(RequiredRole))
+            {
+                <p><strong>Required Role:</strong> @RequiredRole</p>
+            }
+            
+            @if (RequiredPermission.HasValue)
+            {
+                <p><strong>Required Permission:</strong> @RequiredPermission</p>
+            }
+            
+            <hr>
+            <div class="d-flex gap-2">
+                <button class="btn btn-primary" @onclick="NavigateToHome">
+                    <i class="bi bi-house"></i> Go to Home
+                </button>
+                
+                @if (UserId <= 0)
+                {
+                    <button class="btn btn-outline-secondary" @onclick="NavigateToLogin">
+                        <i class="bi bi-box-arrow-in-right"></i> Login
+                    </button>
+                }
+                
+                <button class="btn btn-outline-info" @onclick="GoBack">
+                    <i class="bi bi-arrow-left"></i> Go Back
+                </button>
+            </div>
+        </div>
+        
+        @if (ShowRoleHierarchy)
+        {
+            <div class="card">
+                <div class="card-header">
+                    <h5>Role Hierarchy</h5>
+                </div>
+                <div class="card-body">
+                    <ul class="list-group list-group-flush">
+                        <li class="list-group-item">
+                            <strong>Guest:</strong> Limited read-only access
+                        </li>
+                        <li class="list-group-item">
+                            <strong>User:</strong> Standard application features
+                        </li>
+                        <li class="list-group-item">
+                            <strong>Moderator:</strong> User management and content moderation
+                        </li>
+                        <li class="list-group-item">
+                            <strong>Administrator:</strong> Full system access and configuration
+                        </li>
+                    </ul>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public string? RequiredRole { get; set; }
+    [Parameter] public Permission? RequiredPermission { get; set; }
+    [Parameter] public string? Roles { get; set; } // Comma-separated roles
+    [Parameter] public bool AutoRedirect { get; set; } = false;
+    [Parameter] public string RedirectUrl { get; set; } = "/";
+    [Parameter] public bool ShowRoleHierarchy { get; set; } = true;
+    [Parameter] public int UserId { get; set; }
+
+    private bool _isAuthorized = false;
+    private bool _isLoading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CheckAuthorizationAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await CheckAuthorizationAsync();
+    }
+
+    private async Task CheckAuthorizationAsync()
+    {
+        _isLoading = true;
+        
+        try
+        {
+            // Get current user ID if not provided
+            if (UserId <= 0)
+            {
+                UserId = await GetCurrentUserIdAsync();
+            }
+
+            if (UserId <= 0)
+            {
+                _isAuthorized = false;
+                
+                if (AutoRedirect)
+                {
+                    Navigation.NavigateTo(RedirectUrl);
+                    return;
+                }
+            }
+            else
+            {
+                // Check authorization based on parameters
+                _isAuthorized = await CheckUserAuthorizationAsync();
+                
+                if (!_isAuthorized && AutoRedirect)
+                {
+                    // Log unauthorized access attempt
+                    await LogUnauthorizedAccessAsync();
+                    Navigation.NavigateTo(RedirectUrl);
+                    return;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            await LogAuthorizationErrorAsync(ex.Message);
+            _isAuthorized = false;
+        }
+        finally
+        {
+            _isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task<bool> CheckUserAuthorizationAsync()
+    {
+        // Check permission-based authorization
+        if (RequiredPermission.HasValue)
+        {
+            return await AuthorizationService.IsAuthorizedAsync(UserId, RequiredPermission.Value);
+        }
+
+        // Check single role requirement
+        if (!string.IsNullOrEmpty(RequiredRole))
+        {
+            if (Enum.TryParse<UserRole>(RequiredRole, out var role))
+            {
+                return await AuthorizationService.HasRoleLevelAsync(UserId, role);
+            }
+        }
+
+        // Check multiple roles (comma-separated)
+        if (!string.IsNullOrEmpty(Roles))
+        {
+            var roleNames = Roles.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                                .Select(r => r.Trim());
+            
+            foreach (var roleName in roleNames)
+            {
+                if (Enum.TryParse<UserRole>(roleName, out var role))
+                {
+                    if (await AuthorizationService.IsInRoleAsync(UserId, role))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        // If no specific requirements, just check if authenticated
+        if (string.IsNullOrEmpty(RequiredRole) && string.IsNullOrEmpty(Roles) && !RequiredPermission.HasValue)
+        {
+            var userRole = await AuthorizationService.GetUserRoleAsync(UserId);
+            return userRole != UserRole.Guest;
+        }
+
+        return false;
+    }
+
+    private async Task<int> GetCurrentUserIdAsync()
+    {
+        try
+        {
+            var userIdStr = await JSRuntime.InvokeAsync<string>("localStorage.getItem", "currentUserId");
+            if (int.TryParse(userIdStr, out var userId))
+            {
+                return userId;
+            }
+        }
+        catch
+        {
+            // Could implement other authentication methods here
+        }
+        
+        return 0;
+    }
+
+    private async Task LogUnauthorizedAccessAsync()
+    {
+        try
+        {
+            // This would ideally use a logging service
+            await JSRuntime.InvokeVoidAsync("console.warn", 
+                $"Unauthorized access attempt by user {UserId} to {Navigation.Uri}");
+        }
+        catch
+        {
+            // Fail silently
+        }
+    }
+
+    private async Task LogAuthorizationErrorAsync(string error)
+    {
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("console.error", 
+                $"Authorization error: {error}");
+        }
+        catch
+        {
+            // Fail silently
+        }
+    }
+
+    private void NavigateToHome()
+    {
+        Navigation.NavigateTo("/");
+    }
+
+    private void NavigateToLogin()
+    {
+        Navigation.NavigateTo("/secure-login");
+    }
+
+    private void GoBack()
+    {
+        JSRuntime.InvokeVoidAsync("history.back");
+    }
+
+    public void Dispose()
+    {
+        // Cleanup if needed
+    }
+}

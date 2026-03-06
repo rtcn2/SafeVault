@@ -1,0 +1,154 @@
+@using SafeVault.Authorization
+@using SafeVault.Models
+@implements IDisposable
+@inject IAuthorizationService AuthorizationService
+@inject IJSRuntime JSRuntime
+
+@* 
+    AuthorizeView component for role-based access control
+    Usage: <AuthorizeView Roles="Administrator,Moderator">Content</AuthorizeView>
+    Usage: <AuthorizeView Permission="Permission.ViewAdminDashboard">Content</AuthorizeView>
+*@
+
+@if (_isAuthorized)
+{
+    @ChildContent
+}
+else if (NotAuthorized != null)
+{
+    @NotAuthorized
+}
+else
+{
+    <div class="alert alert-warning">
+        <h4>🔒 Access Denied</h4>
+        <p>You do not have permission to access this content.</p>
+        @if (!string.IsNullOrEmpty(RequiredRole))
+        {
+            <p><strong>Required Role:</strong> @RequiredRole</p>
+        }
+        @if (RequiredPermission.HasValue)
+        {
+            <p><strong>Required Permission:</strong> @RequiredPermission</p>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? NotAuthorized { get; set; }
+    [Parameter] public string? RequiredRole { get; set; }
+    [Parameter] public Permission? RequiredPermission { get; set; }
+    [Parameter] public string? Roles { get; set; } // Comma-separated roles
+    [Parameter] public int UserId { get; set; }
+
+    private bool _isAuthorized = false;
+    private bool _isLoading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CheckAuthorizationAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await CheckAuthorizationAsync();
+    }
+
+    private async Task CheckAuthorizationAsync()
+    {
+        _isLoading = true;
+        
+        try
+        {
+            // If no user ID provided, try to get from session/local storage
+            if (UserId <= 0)
+            {
+                UserId = await GetCurrentUserIdAsync();
+            }
+
+            if (UserId <= 0)
+            {
+                _isAuthorized = false;
+                return;
+            }
+
+            // Check permission-based authorization
+            if (RequiredPermission.HasValue)
+            {
+                _isAuthorized = await AuthorizationService.IsAuthorizedAsync(UserId, RequiredPermission.Value);
+                return;
+            }
+
+            // Check role-based authorization
+            if (!string.IsNullOrEmpty(RequiredRole))
+            {
+                if (Enum.TryParse<UserRole>(RequiredRole, out var role))
+                {
+                    _isAuthorized = await AuthorizationService.IsInRoleAsync(UserId, role);
+                    return;
+                }
+            }
+
+            // Check multiple roles (comma-separated)
+            if (!string.IsNullOrEmpty(Roles))
+            {
+                var roleNames = Roles.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                                    .Select(r => r.Trim());
+                
+                foreach (var roleName in roleNames)
+                {
+                    if (Enum.TryParse<UserRole>(roleName, out var role))
+                    {
+                        if (await AuthorizationService.IsInRoleAsync(UserId, role))
+                        {
+                            _isAuthorized = true;
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // If no specific requirements, check if user is just authenticated
+            if (string.IsNullOrEmpty(RequiredRole) && string.IsNullOrEmpty(Roles) && !RequiredPermission.HasValue)
+            {
+                // Just check if user exists and is active
+                var userRole = await AuthorizationService.GetUserRoleAsync(UserId);
+                _isAuthorized = userRole != UserRole.Guest;
+            }
+        }
+        catch
+        {
+            _isAuthorized = false;
+        }
+        finally
+        {
+            _isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task<int> GetCurrentUserIdAsync()
+    {
+        try
+        {
+            // Try to get user ID from local storage or session
+            var userIdStr = await JSRuntime.InvokeAsync<string>("localStorage.getItem", "currentUserId");
+            if (int.TryParse(userIdStr, out var userId))
+            {
+                return userId;
+            }
+        }
+        catch
+        {
+            // Fallback: could implement other methods to get current user
+        }
+        
+        return 0; // No authenticated user
+    }
+
+    public void Dispose()
+    {
+        // Cleanup if needed
+    }
+}

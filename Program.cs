@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
 using SafeVault;
 using SafeVault.Services;
 using SafeVault.Database;
+using SafeVault.Authorization;
 
 var builder = WebAssemblyHostBuilder.CreateDefault(args);
 builder.RootComponents.Add<App>("#app");
@@ -15,6 +16,13 @@ builder.Services.AddScoped<IInputValidationService, InputValidationService>();
 
 // Register secure database service
 builder.Services.AddScoped<ISecureDatabaseService, SecureDatabaseService>();
+
+// Register enhanced login service with Argon2 authentication
+builder.Services.AddScoped<ILoginService, LoginService>();
+
+// Register RBAC services
+builder.Services.AddScoped<IAuthorizationService, AuthorizationService>();
+builder.Services.AddScoped<ISessionService, SessionService>();
 
 // Add configuration for database connection
 builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
